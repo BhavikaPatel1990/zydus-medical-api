@@ -274,11 +274,11 @@ export const generateIncidentPdf = (incident, stream, siteName = 'ZYDUS HOSPITAL
     `${formatDate(incident.date_of_reporting)} ${incident.time_of_reporting || ''}`,
     false
   );
-  drawRow('Emp ID (If Applicable):', incident.emp_id, 'Procedure / Surgery Done:', incident.procedure_surgery_done);
+  drawGridRow('Emp ID (If Applicable):', incident.emp_id, 'Procedure / Surgery Done:', incident.procedure_surgery_done, true);
   const responsibleDisplay = (incident.responsible_persons && incident.responsible_persons.length > 0)
     ? incident.responsible_persons.join(', ')
     : (incident.responsible_person || '');
-  drawRow('Location / Ward:', incident.location, 'Responsible Person:', responsibleDisplay);
+  drawGridRow('Location / Ward:', incident.location, 'Responsible Person:', responsibleDisplay, false);
 
   const hodListDisplay = (incident.assigned_hod_names && incident.assigned_hod_names.length > 0)
     ? incident.assigned_hod_names.join(', ')
