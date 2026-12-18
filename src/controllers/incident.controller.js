@@ -9,6 +9,11 @@ import { isUserSuperAdmin } from '../middleware/checkPermission.js';
 import { INCIDENT_UPLOADS_DIR } from '../middleware/upload.js';
 import { getApiBasePath } from '../config/apiBasePath.js';
 import { getDepartmentMap } from '../services/department.service.js';
+import {
+  formatDateTime,
+  combineDateTime,
+  getTodayDisplayDate,
+} from '../utils/dateFormat.js';
 
 export const create = async (req, res) => {
   try {
@@ -75,36 +80,6 @@ export const list = async (req, res) => {
   } catch (err) {
     return response.serverError(res, 'Failed to retrieve incidents', err);
   }
-};
-
-const formatDateOnly = (val) => {
-  if (!val) return '';
-  const d = new Date(val);
-  if (isNaN(d.getTime())) return String(val);
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const year = d.getFullYear();
-  return `${day}/${month}/${year}`;
-};
-
-const formatDateTime = (val) => {
-  if (!val) return '';
-  const d = new Date(val);
-  if (isNaN(d.getTime())) return String(val);
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const year = d.getFullYear();
-  const hours = String(d.getHours()).padStart(2, '0');
-  const minutes = String(d.getMinutes()).padStart(2, '0');
-  return `${day}/${month}/${year} ${hours}:${minutes}`;
-};
-
-const combineDateTime = (dateVal, timeVal) => {
-  const dStr = formatDateOnly(dateVal);
-  const tStr = typeof timeVal === 'string' ? timeVal.trim() : '';
-  if (dStr && tStr) return `${dStr} ${tStr}`;
-  if (dStr) return `${dStr} 00:00`;
-  return tStr;
 };
 
 const formatArrayOrText = (val) => {
@@ -224,7 +199,7 @@ export const exportIncidents = async (req, res) => {
       ...transformed.map((row) => headers.map((header) => escapeCsvCell(row[header])).join(',')),
     ].join('\r\n');
 
-    const filename = `incidents_${new Date().toISOString().slice(0, 10)}.csv`;
+    const filename = `incidents_${getTodayDisplayDate()}.csv`;
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
