@@ -142,12 +142,61 @@ export const validateRca5Whys = (data) => {
   }
 };
 
+const shouldValidateRcaForUser = (user) => {
+  if (isUserSuperAdmin(user)) return true;
+  const perms = user?.permissions || {};
+  if (perms.RCA_MANAGER) return true;
+  const hasSpecificRole = Boolean(
+    perms.INCIDENT_REPORTING_USER || perms.INCIDENT_LEADS || perms.INCIDENT_FINAL_APPROVAL
+  );
+  return !hasSpecificRole;
+};
+
+const assertIncidentTimingNotFuture = (dateStr, timeStr) => {
+  if (!dateStr) return;
+  const now = new Date();
+  const todayStr = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const parsedDate = new Date(dateStr);
+  const incDateStr = Number.isNaN(parsedDate.getTime()) ? String(dateStr).slice(0, 10) : parsedDate.toISOString().slice(0, 10);
+
+  if (incDateStr > todayStr) {
+    const error = new Error('Incident date cannot be in the future');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (incDateStr === todayStr && timeStr) {
+    const nowTime = now.toTimeString().slice(0, 5);
+    if (String(timeStr).trim() > nowTime) {
+      const error = new Error('Incident time cannot be in the future');
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+};
+
 /**
  * Create a new Incident with all CodeIgniter conforming fields
  */
 export const createIncident = async (data, user) => {
-  validateRca5Whys(data);
-  if (!data.name_of_treating_counsultant || !String(data.name_of_treating_counsultant).trim()) {
+  assertIncidentTimingNotFuture(data.date_of_incident, data.time_of_incident);
+  if (data.date_of_reporting) {
+    const now = new Date();
+    const todayStr = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const parsedRep = new Date(data.date_of_reporting);
+    const repDateStr = Number.isNaN(parsedRep.getTime())
+      ? String(data.date_of_reporting).slice(0, 10)
+      : parsedRep.toISOString().slice(0, 10);
+    if (repDateStr !== todayStr) {
+      const error = new Error('Date of Reporting cannot be in the past or future');
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+  const isDraft = data.status === 'DRAFT';
+  if (!isDraft && shouldValidateRcaForUser(user)) {
+    validateRca5Whys(data);
+  }
+  if (!isDraft && (!data.name_of_treating_counsultant || !String(data.name_of_treating_counsultant).trim())) {
     const error = new Error('Name of Treating Consultant is required');
     error.status = 400;
     error.statusCode = 400;
@@ -269,7 +318,7 @@ export const createIncident = async (data, user) => {
       // Tab 2: Details
       severity_of_injury: ensureArray(data.severity_of_injury),
       management_notification: ensureArray(data.management_notification),
-      person_notified: ensureArray(data.person_notified),
+      person_notified: [...new Set(['Quality Assurance', ...ensureArray(data.person_notified)])],
       other_remark: data.other_remark || '',
 
       // Tab 3: Incidents (Categories)
@@ -304,7 +353,7 @@ export const createIncident = async (data, user) => {
       reporter_email: reporterEmail,
       reporter_dept: reporterDept,
 
-      status: 'ASSIGNED_TO_HOD',
+      status: isDraft ? 'DRAFT' : 'ASSIGNED_TO_HOD',
       created_by: user.empId,
     },
   });
@@ -312,18 +361,66 @@ export const createIncident = async (data, user) => {
   return incident;
 };
 
+const isManagerRcaFilled = (inc) => {
+  if (!inc) return false;
+  if (String(inc.factors_which_contributed_to_the_event || '').trim()) return true;
+  const rca = inc.rca_data;
+  if (!rca || typeof rca !== 'object') return false;
+  if (Array.isArray(rca.whys) && rca.whys.some((w) => String(typeof w === 'string' ? w : (w?.answer || w?.text || '')).trim())) return true;
+  if (['why1', 'why2', 'why3', 'why4', 'why5', 'finalRootCause', 'rootCause'].some((k) => String(rca[k] || '').trim())) return true;
+  if (rca.categories && typeof rca.categories === 'object' && Object.values(rca.categories).some((arr) => Array.isArray(arr) && arr.length > 0)) return true;
+  return false;
+};
+
+const isLeadFilled = (inc) => {
+  if (!inc) return false;
+  return Boolean(
+    String(inc.corrective_action || '').trim() ||
+    String(inc.preventive_action || '').trim() ||
+    inc.hod_submitted_at ||
+    inc.status === 'HOD_SUBMITTED' ||
+    inc.status === 'FINAL_APPROVED'
+  );
+};
+
 const assertReporterMayEditIncident = (incident, user) => {
   const empId = String(user?.empId || user?.emp_id || '');
-  const ownsIncident = empId && (
+  const perms = user?.permissions || {};
+  const isSuper = isUserSuperAdmin(user);
+  const ownsIncident = Boolean(empId && (
     String(incident.reporter_emp_id || '') === empId || String(incident.created_by || '') === empId
-  );
-  if (!ownsIncident) {
-    const error = new Error('Only the employee who reported this incident can edit it');
+  ));
+  const isRcaManager = Boolean(perms.RCA_MANAGER);
+  const isLead = Boolean(perms.INCIDENT_LEADS);
+
+  if (!ownsIncident && !isSuper && !isRcaManager && !isLead) {
+    const error = new Error('Only the employee who reported this incident or authorized incident roles can edit it');
     error.statusCode = 403;
     throw error;
   }
-  if (incident.status !== 'ASSIGNED_TO_HOD') {
-    const error = new Error('This incident can only be edited before the Lead submits it');
+
+  if (incident.status === 'FINAL_APPROVED' || incident.status === 'REJECTED') {
+    const error = new Error('This incident is finalized and can no longer be edited');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (isSuper || isLead) {
+    return;
+  }
+
+  if (isRcaManager) {
+    if (isLeadFilled(incident)) {
+      const error = new Error('Manager cannot edit this incident after the Lead has filled it');
+      error.statusCode = 400;
+      throw error;
+    }
+    return;
+  }
+
+  // Incident Raiser: can edit until filled by Manager (RCA) or Lead
+  if (isManagerRcaFilled(incident) || isLeadFilled(incident)) {
+    const error = new Error('Incident Raiser cannot edit this incident after the Manager has filled it');
     error.statusCode = 400;
     throw error;
   }
@@ -340,8 +437,12 @@ export const updateReporterIncident = async (id, data, user) => {
   const incident = await prisma.incidentReport.findUnique({ where: { id } });
   if (!incident) return null;
   assertReporterMayEditIncident(incident, user);
-  validateRca5Whys(data);
-  if (data.name_of_treating_counsultant !== undefined && !String(data.name_of_treating_counsultant).trim()) {
+  assertIncidentTimingNotFuture(data.date_of_incident, data.time_of_incident);
+  const isDraft = data.status === 'DRAFT';
+  if (!isDraft && shouldValidateRcaForUser(user)) {
+    validateRca5Whys(data);
+  }
+  if (!isDraft && data.name_of_treating_counsultant !== undefined && !String(data.name_of_treating_counsultant).trim()) {
     const error = new Error('Name of Treating Consultant is required');
     error.status = 400;
     error.statusCode = 400;
@@ -407,6 +508,20 @@ export const updateReporterIncident = async (id, data, user) => {
     ? responsiblePersonNames.join(', ')
     : (typeof data.responsible_person === 'string' ? data.responsible_person.trim() : incident.responsible_person || '');
 
+  const toIsoDate = (d) => {
+    if (!d) return '';
+    const dt = new Date(d);
+    return Number.isNaN(dt.getTime()) ? '' : dt.toISOString().slice(0, 10);
+  };
+  const prevDate = toIsoDate(incident.date_of_incident);
+  const nextDate = toIsoDate(data.date_of_incident);
+  const prevTime = String(incident.time_of_incident || '').trim();
+  const nextTime = String(data.time_of_incident || '').trim();
+  const timingChanged = (nextDate && nextDate !== prevDate) || (nextTime && nextTime !== prevTime);
+  const editorId = String(user.empId || user.emp_id || '');
+  const editorName = user.fullName || user.full_name || user.username || editorId;
+  const nowTs = new Date();
+
   return prisma.incidentReport.update({
     where: { id },
     data: {
@@ -436,7 +551,7 @@ export const updateReporterIncident = async (id, data, user) => {
       images: ensureArray(data.images),
       severity_of_injury: ensureArray(data.severity_of_injury),
       management_notification: ensureArray(data.management_notification),
-      person_notified: ensureArray(data.person_notified),
+      person_notified: [...new Set(['Quality Assurance', ...ensureArray(data.person_notified)])],
       other_remark: data.other_remark || '',
       ...categoryValues,
       medication_error_category: data.medication_error_category !== undefined ? (data.medication_error_category || null) : incident.medication_error_category,
@@ -449,7 +564,16 @@ export const updateReporterIncident = async (id, data, user) => {
       how_could_the_event_have_been_prevented: data.how_could_the_event_have_been_prevented || '',
       corrective_action: data.corrective_action || '',
       preventive_action: data.preventive_action || '',
-      updated_by: String(user.empId || user.emp_id || ''),
+      status: incident.status === 'HOD_SUBMITTED'
+        ? 'HOD_SUBMITTED'
+        : (data.status === 'DRAFT' ? 'DRAFT' : (data.status === 'ASSIGNED_TO_HOD' ? 'ASSIGNED_TO_HOD' : incident.status)),
+      updated_by: editorId,
+      is_timing_edited: Boolean(incident.is_timing_edited || timingChanged),
+      timing_edited_at: timingChanged ? nowTs : incident.timing_edited_at,
+      timing_edited_by: timingChanged ? editorId : incident.timing_edited_by,
+      timing_edited_by_name: timingChanged ? editorName : incident.timing_edited_by_name,
+      last_edited_at: nowTs,
+      last_edited_by_name: editorName,
     },
   });
 };
@@ -574,13 +698,19 @@ export const finalApproveIncident = async (id, data, user) => {
     throw err;
   }
 
+  if (!String(data.final_remarks || '').trim()) {
+    const err = new Error('Quality Approver Remarks are required');
+    err.statusCode = 400;
+    throw err;
+  }
+
   const updated = await prisma.incidentReport.update({
     where: { id },
     data: {
       final_approver_emp_id: String(user.empId),
       final_approver_name: user.fullName || user.username,
       final_approval_date: new Date(),
-      final_remarks: data.final_remarks || '',
+      final_remarks: String(data.final_remarks).trim(),
       status: data.isApproved === false ? 'REJECTED' : 'FINAL_APPROVED',
       updated_by: user.empId,
     },
@@ -600,7 +730,8 @@ export const canUserFinalApprove = async (user) => {
     if (
       user.permissions.FINAL_APPROVE === true ||
       user.permissions.final_approve === true ||
-      user.permissions['FINAL APPROVE'] === true
+      user.permissions['FINAL APPROVE'] === true ||
+      user.permissions.INCIDENT_FINAL_APPROVAL === true
     ) {
       return true;
     }
@@ -614,7 +745,7 @@ export const canUserFinalApprove = async (user) => {
     const res = await authPool.query(`
       SELECT p.permission_name
       FROM public.permissions p
-      WHERE UPPER(p.permission_name) IN ('FINAL_APPROVE', 'FINAL APPROVE')
+      WHERE UPPER(p.permission_name) IN ('FINAL_APPROVE', 'FINAL APPROVE', 'INCIDENT_FINAL_APPROVAL')
         AND p.id IN (
           SELECT rp.permission_id
           FROM public.user_roles ur

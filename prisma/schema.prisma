@@ -101,6 +101,13 @@ model IncidentReport {
   created_by String?
   updated_by String?
 
+  is_timing_edited      Boolean   @default(false)
+  timing_edited_at      DateTime?
+  timing_edited_by      String?
+  timing_edited_by_name String?
+  last_edited_at        DateTime?
+  last_edited_by_name   String?
+
   email_logs IncidentEmailLog[]
 
   @@index([incident_no])

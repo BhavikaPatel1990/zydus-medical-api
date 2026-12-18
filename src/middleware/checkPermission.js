@@ -38,6 +38,12 @@ export const checkPermission = (requiredPermission) => {
 
       const reqAction = String(requiredPermission || 'READ').toUpperCase();
       const normAction = reqAction.replace(/[\s_-]+/g, '_');
+      const ROLE_IMPLIES = {
+        READ: ['READ', 'INCIDENT_REPORTING_USER', 'RCA_MANAGER', 'INCIDENT_LEADS', 'INCIDENT_FINAL_APPROVAL'],
+        CREATE: ['CREATE', 'INCIDENT_REPORTING_USER', 'RCA_MANAGER', 'INCIDENT_LEADS'],
+        FINAL_APPROVE: ['FINAL_APPROVE', 'INCIDENT_FINAL_APPROVAL'],
+      };
+      const acceptedActions = ROLE_IMPLIES[normAction] || [normAction];
 
       // 2. Check in-memory user permissions if present in token/session
       const userPerms = user.permissions;
@@ -45,7 +51,8 @@ export const checkPermission = (requiredPermission) => {
         if (
           userPerms === 'ALL_ACCESS' ||
           userPerms[reqAction] === true ||
-          userPerms[normAction] === true
+          userPerms[normAction] === true ||
+          acceptedActions.some((a) => userPerms[a] === true)
         ) {
           return next();
         }
@@ -55,7 +62,7 @@ export const checkPermission = (requiredPermission) => {
           const modPerms = userPerms[key];
           if (Array.isArray(modPerms)) {
             const normalizedModPerms = modPerms.map(p => String(p).toUpperCase().replace(/[\s_-]+/g, '_'));
-            if (normalizedModPerms.includes(normAction)) {
+            if (acceptedActions.some((a) => normalizedModPerms.includes(a))) {
               return next();
             }
           }
@@ -93,7 +100,7 @@ export const checkPermission = (requiredPermission) => {
       const actions = result.rows.map(r => String(r.permission_name).toUpperCase());
       const normActions = actions.map(a => a.replace(/[\s_-]+/g, '_'));
 
-      if (actions.includes(reqAction) || normActions.includes(normAction)) {
+      if (actions.includes(reqAction) || normActions.includes(normAction) || acceptedActions.some((a) => normActions.includes(a))) {
         // Cache verified permissions on request
         if (!req.user.permissions || typeof req.user.permissions !== 'object') {
           req.user.permissions = {};

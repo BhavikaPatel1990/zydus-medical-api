@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
 import { PassThrough } from 'stream';
 import { generateIncidentPdf } from './pdfGenerator.js';
+import { combineDateTime, formatCalendarDate } from './dateFormat.js';
 
 dotenv.config();
 
@@ -101,7 +102,7 @@ export const sendIncidentEmail = async ({ to = [], cc = [], subject, htmlContent
           <p style="margin: 0; font-size: 13px;"><strong>Status:</strong> ${incident?.status?.replace(/_/g, ' ') || 'N/A'}</p>
           <p style="margin: 6px 0 0; font-size: 13px;"><strong>Reported By:</strong> ${incident?.reporter_name || 'N/A'} (${incident?.reporter_emp_id || 'N/A'})</p>
           <p style="margin: 6px 0 0; font-size: 13px;"><strong>Assigned HOD:</strong> ${incident?.assigned_hod_name || 'N/A'}</p>
-          <p style="margin: 6px 0 0; font-size: 13px;"><strong>Incident Date:</strong> ${incident?.date_of_incident ? new Date(incident.date_of_incident).toLocaleDateString() : 'N/A'}</p>
+          <p style="margin: 6px 0 0; font-size: 13px;"><strong>Incident Date:</strong> ${incident?.date_of_incident ? (combineDateTime(incident.date_of_incident, incident.time_of_incident) || formatCalendarDate(incident.date_of_incident, 'N/A')) : 'N/A'}</p>
         </div>
         <p style="font-size: 12px; color: #64748b; margin-top: 24px;">This is an automated notification from Zydus Medical & Clinical Incident Management System. Please do not reply directly to this email.</p>
       </div>

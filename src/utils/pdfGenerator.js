@@ -2,34 +2,18 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import PDFDocument from 'pdfkit';
+import {
+  formatCalendarDate,
+  formatDateTime as formatIstDateTime,
+  combineDateTime,
+} from './dateFormat.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const INCIDENT_UPLOADS_DIR = path.resolve(__dirname, '../../uploads/incidents');
 
-const formatDate = (value) => {
-  if (!value) return 'N/A';
-  const dateOnly = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (dateOnly) return `${dateOnly[3]}/${dateOnly[2]}/${dateOnly[1]}`;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? String(value)
-    : new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
-};
-
-const formatDateTime = (value) => {
-  if (!value) return 'N/A';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  return new Intl.DateTimeFormat('en-GB', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(date);
-};
+const formatDate = (value) => formatCalendarDate(value, 'N/A');
+const formatDateTime = (value) => formatIstDateTime(value, 'N/A');
 
 // Parse fishbone data from structured rca_data or raw text fallback
 const parseFishboneData = (incident) => {
@@ -269,16 +253,16 @@ export const generateIncidentPdf = (incident, stream, siteName = 'ZYDUS HOSPITAL
   drawGridRow('Patient Name:', incident.name, 'MR No:', incident.cr_no, true);
   drawGridRow(
     'Date & Time of Incident:',
-    `${formatDate(incident.date_of_incident)} ${incident.time_of_incident || ''}`,
+    combineDateTime(incident.date_of_incident, incident.time_of_incident) || 'N/A',
     'Date & Time of Reporting:',
-    `${formatDate(incident.date_of_reporting)} ${incident.time_of_reporting || ''}`,
+    combineDateTime(incident.date_of_reporting, incident.time_of_reporting) || 'N/A',
     false
   );
-  drawRow('Emp ID (If Applicable):', incident.emp_id, 'Procedure / Surgery Done:', incident.procedure_surgery_done);
+  drawGridRow('Emp ID (If Applicable):', incident.emp_id, 'Procedure / Surgery Done:', incident.procedure_surgery_done, true);
   const responsibleDisplay = (incident.responsible_persons && incident.responsible_persons.length > 0)
     ? incident.responsible_persons.join(', ')
     : (incident.responsible_person || '');
-  drawRow('Location / Ward:', incident.location, 'Responsible Person:', responsibleDisplay);
+  drawGridRow('Location / Ward:', incident.location, 'Responsible Person:', responsibleDisplay, false);
 
   const hodListDisplay = (incident.assigned_hod_names && incident.assigned_hod_names.length > 0)
     ? incident.assigned_hod_names.join(', ')
@@ -584,7 +568,7 @@ export const generateIncidentPdf = (incident, stream, siteName = 'ZYDUS HOSPITAL
   // Section 7: Digital Audit & Timeline (Created, Submitted, Approved)
   drawSection('7. Timeline, Review & Final Approval');
   const createdDateStr = incident.date_of_reporting
-    ? `${formatDate(incident.date_of_reporting)} ${incident.time_of_reporting || ''}`
+    ? combineDateTime(incident.date_of_reporting, incident.time_of_reporting) || formatDate(incident.date_of_reporting)
     : (incident.created_at ? formatDateTime(incident.created_at) : 'N/A');
   drawGridRow('Incident Created Date:', createdDateStr, 'Reported By:', `${incident.reporter_name} (${incident.reporter_emp_id})`, false);
 
